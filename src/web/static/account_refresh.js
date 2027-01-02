@@ -44,7 +44,7 @@
     listeners.slice().forEach(function (fn) { fn(view); });
     // ACL-3759: a person's read goes past a stopped queue, so it is watched too
     if (view.running || (view.queued || []).length && (!halt || halt.until != null) ||
-        (view.queued || []).some(function (q) { return q.trigger === 'retry'; })) later();
+        (view.queued || []).some(function (q) { return ['retry', 'action', 'open'].indexOf(q.trigger) !== -1; })) later();
   }
   function later() {
     if (timer) return;

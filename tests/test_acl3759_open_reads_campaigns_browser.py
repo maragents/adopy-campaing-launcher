@@ -186,8 +186,8 @@ def test_the_reason_keeps_what_to_do_and_no_raw_text(reads, why, text):
     assert said(box).get_attribute("title") is None
 
 
-@pytest.mark.parametrize("path", [r"C:\Users\Some One\AppData\Local\ACL\x.json", "/Users/someone/Library/x.json",
-                                  r"\\host\share\x.json"])
+@pytest.mark.parametrize("path", [r"C:\Users\Some One\AppData\Local\ACL\x.json", "/Users/someone/Library/x.json",  # linux-ok: path text used as data
+                                  r"\\host\share\x.json"])  # linux-ok: path text used as data
 def test_no_path_of_the_machine_in_a_failure(path):
     for error in (PermissionError(13, "Access is denied", path), RuntimeError(f"cannot write {path} now")):
         text = account_spend_api._failure("A", error)[0]
@@ -199,10 +199,10 @@ def test_a_failed_and_a_saved_read_show_no_path(queue_world, monkeypatch):  # no
     _web, client, q, _reads, _starts = queue_world
 
     def broken(account, trigger):
-        raise PermissionError(13, "Access is denied", r"C:\Users\someone\x.json")
+        raise PermissionError(13, "Access is denied", r"C:\Users\someone\x.json")  # linux-ok: path text used as data
 
     monkeypatch.setattr(q, "_reader", broken)
     assert "someone" not in q._read("A", "retry").error
     with q._state_guard():                                          # saved by an earlier build
-        q._rows["A"] = {"list_at": "", "state": "failed", "error": r"PermissionError: 'C:\\Users\\someone\\x.json'"}
+        q._rows["A"] = {"list_at": "", "state": "failed", "error": r"PermissionError: 'C:\\Users\\someone\\x.json'"}  # linux-ok: path text used as data
     assert "someone" not in q.state()["rows"]["A"]["error"]
