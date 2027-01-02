@@ -996,7 +996,7 @@ def _failure(account: str, exc: BaseException) -> tuple[str, str]:
         return f"Graph API error: {exc}", ""
     if isinstance(exc, GraphStop):
         return f"Graph API read stopped: {exc}", ""
-    return f"{type(exc).__name__}: {_tm.scrub(str(exc))}", ""
+    return _tm.clean_error(exc), ""
 
 
 def _telemetry(kind: str, account: str, ok: bool, took_s: float, sess_notes: dict,

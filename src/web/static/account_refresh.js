@@ -42,7 +42,9 @@
     announce(halt ? halt.reason : view.needs_api ? 'Account reads are off: enable the API backend to refresh. Saved lists remain available.' : admissionError || (sweep && sweep.done < sweep.total
       ? 'Refreshing accounts ' + sweep.done + '/' + sweep.total : ''), !!halt || !!admissionError, halt ? retryFor : '', retryBusy);
     listeners.slice().forEach(function (fn) { fn(view); });
-    if (view.running || (view.queued || []).length && (!halt || halt.until != null)) later();
+    // ACL-3759: a person's read goes past a stopped queue, so it is watched too
+    if (view.running || (view.queued || []).length && (!halt || halt.until != null) ||
+        (view.queued || []).some(function (q) { return q.trigger === 'retry'; })) later();
   }
   function later() {
     if (timer) return;

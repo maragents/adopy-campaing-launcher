@@ -556,8 +556,10 @@
         delete S.reads[account];
         if (result.read) readsChanged(S.readsView);
         draw();
-      } else if (result.read) readsChanged(S.readsView);
-      else if (S.lost) readsLost();
+      } else if (result.read) {
+        readsChanged(S.readsView);
+        if (haltOf(account)) draw();      // the state came while the request was still counted as on its way
+      } else if (S.lost) readsLost();
     });
   }
   /* ACL-3759: the name on the map of an own account, which can be read; '' for any other line. */
@@ -568,25 +570,41 @@
   /* The person opened this account: one read of its campaigns, unless one is on its way. */
   function askRead(key) {
     var name = ownName(entryOf(key));
-    if (name && window.aclAccountRefresh && !S.reads[name]) readAccount(name, 'attention');
+    if (name && window.aclAccountRefresh && (!S.reads[name] || haltOf(name))) readAccount(name, 'attention');
+  }
+  /* The queue is stopped with no end time and this account only waits in it: a person's Retry goes past that. */
+  function haltOf(name) {
+    var view = S.readsView || {}, halt = view.halt;
+    if (!halt || halt.until != null || S.asking.has(name)) return null;
+    if ((view.reading || (view.running ? [view.running] : [])).indexOf(name) !== -1) return null;
+    var entry = (view.queued || []).find(function (q) { return q.account === name; });
+    var byHand = entry && ['retry', 'action', 'open'].indexOf(entry.trigger) !== -1;
+    return entry && (!byHand || ((view.rows || {})[name] || {}).state === 'failed') ? halt : null;
+  }
+  /* The first line of a server's reason. */
+  function reasonText(why) {
+    if (why.indexOf('the profile is closed, so nothing was read') !== -1) return 'The profile is closed. Press Retry to open it and read the campaigns.';
+    var line = String(why).split('\n')[0].trim();
+    return 'The campaigns were not read: ' + (line.length > 200 ? line.slice(0, 200) + '…' : line);
   }
   /* What an opened own account says about its campaigns: being read, why not read, or nothing. */
   function readLine(e, data) {
     var name = ownName(e);
     if (!name || !data.mine) return '';
     var view = S.readsView || {}, row = (view.rows || {})[name] || {}, hold = (view.holds || {})[name];
-    if (S.reads[name]) return '<p class="ct-note" role="status">Reading the campaigns of this account…</p>';
-    var why = row.state === 'failed' ? row.error || 'unknown reason' : data.listed === false && hold ? hold.reason : '';
-    var text = S.unread[name] || (why ? 'The campaigns were not read: ' + firstLine(why)
+    var halt = haltOf(name);
+    if (S.reads[name] && !halt) return '<p class="ct-note" role="status">Reading the campaigns of this account…</p>';
+    var why = halt ? halt.reason : row.state === 'failed' ? row.error || 'unknown reason' : data.listed === false && hold ? hold.reason : '';
+    var text = S.unread[name] || (why ? reasonText(why)
       : data.listed === false ? 'The campaigns of this account are not read yet.' : '');
     if (!text) return '';
-    return '<p class="ct-note' + (why || S.unread[name] ? ' ct-bad' : '') + '" role="status"' + (why ? ' title="' + esc(why) + '"' : '') + '>' + esc(text) +
+    return '<p class="ct-note ct-read' + (why || S.unread[name] ? ' ct-bad' : '') + '" role="status">' + esc(text) +
       (window.aclAccountRefresh ? ' <button type="button" data-ct-reread="' + esc(name) + '" data-f="reread:in:' + esc(e.key) +
         '" aria-label="Retry reading the campaigns of ' + esc(name) + '">Retry</button>' : '') + '</p>';
   }
   function readsSaid() {
     var view = S.readsView || {}, rows = view.rows || {};
-    return JSON.stringify([Object.keys(S.reads).sort(), S.unread, view.holds,
+    return JSON.stringify([Object.keys(S.reads).sort(), S.unread, view.holds, view.halt, view.queued, view.reading, view.running,
       Object.keys(rows).map(function (a) { return rows[a].state === 'failed' ? [a, rows[a].error] : 0; })]);
   }
   /* A read renames rows and moves ad sets to their campaigns. What was in sight is found again by the ad set name. */

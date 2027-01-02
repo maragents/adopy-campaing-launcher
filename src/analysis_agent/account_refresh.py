@@ -636,6 +636,8 @@ class RefreshQueue:
             self._settle(snap.account, trigger, snap, bypassed)
 
     def state(self) -> dict:
+        from src.fb_api.telemetry import hide_paths
+
         self._pull_results()
         with self._state_guard():
             self._maybe_lift()
@@ -646,7 +648,9 @@ class RefreshQueue:
                     "reading": list(self._reading), "queued": queued,
                     "halt": dict(self._halt) if self._halt else None,
                     "sweep": {k: v for k, v in self._sweep.items() if not k.startswith("_")} if self._sweep else None,
-                    "rows": {a: dict(r) for a, r in self._rows.items()}}
+                    # ACL-3759: сохранённый прежней сборкой текст тоже не показывает путь машины
+                    "rows": {a: {**r, "error": hide_paths(r["error"])} if r.get("error") else dict(r)
+                             for a, r in self._rows.items()}}
 
     # ───────── работа ─────────
 
@@ -714,7 +718,9 @@ class RefreshQueue:
                         snap = operational_auth.run_current(account, self._reader, account, trigger)
                     except Exception as exc:
                         stamp = datetime.fromtimestamp(self._clock(), timezone.utc)
-                        snap = Snapshot(account=account, state="failed", error=f"{type(exc).__name__}: {exc}",
+                        from src.fb_api.telemetry import clean_error
+
+                        snap = Snapshot(account=account, state="failed", error=clean_error(exc),
                                         finished_at=stamp.astimezone().strftime("%Y-%m-%d %H:%M:%S"),
                                         finished_at_utc=stamp.isoformat())
                     self._publish_result(snap, force=trigger.split(":")[0] in {"action", "retry"},
@@ -725,7 +731,9 @@ class RefreshQueue:
                                  recovery=(self._halt or {}).get("machine_generation"))
             return snap
         except Exception as exc:  # noqa: BLE001
-            return Snapshot(account=account, state="failed", error=f"{type(exc).__name__}: {exc}")
+            from src.fb_api.telemetry import clean_error
+
+            return Snapshot(account=account, state="failed", error=clean_error(exc))
 
     def _drain_once(self) -> int:
         if self._machine is not None:

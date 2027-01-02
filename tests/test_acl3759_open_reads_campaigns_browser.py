@@ -6,7 +6,8 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from playwright.sync_api import expect
 
-from src.analysis_agent import account_refresh as ar
+from src.analysis_agent import account_refresh as ar, account_spend, account_spend_api
+from src.fb_api import telemetry
 from tests import test_acl3629_account_tabs_browser as tabs
 from tests.test_acl2063_endpoints import world as queue_world  # noqa: F401
 from tests.test_acl3628_account_contents import _no_kept_history, ad, campaign, ok, own_list  # noqa: F401
@@ -23,7 +24,7 @@ class Reads(tabs.Stand):
 
     def __init__(self, *args):
         super().__init__(*args)
-        self.posted, self.queue, self.rows, self.named = [], [], {}, False
+        self.posted, self.queue, self.rows, self.named, self.halt = [], [], {}, False, None
         self.answers[OWN] = self.saved_or_not
 
     def saved_or_not(self, data):
@@ -40,14 +41,14 @@ class Reads(tabs.Stand):
             body = r.request.post_data
             self.posted.append("retry" if "retry" in body else "attention")
             assert OWN in body
-            self.queue = [{"account": OWN}]
+            self.queue = [{"account": OWN, "trigger": self.posted[-1]}]
             return r.fulfill(json={"ok": True, "queued": True, "reason": "queued"})
         if path == "/api/company-traffic/own":                     # the lines of the map, asked again after a read
             return r.fulfill(json={"items": []})
         if path == "/account-map":
             return r.fulfill(status=404, body="")
         if path == "/account-refresh/state":
-            return r.fulfill(json={"ok": True, "queued": self.queue, "rows": self.rows, "holds": {}})
+            return r.fulfill(json={"ok": True, "queued": self.queue, "rows": self.rows, "holds": {}, "halt": self.halt})
         return super().route(r)
 
 
@@ -146,3 +147,62 @@ def test_the_contents_say_whether_an_own_list_is_saved_and_only_for_an_own_accou
     assert "listed" not in ok(buyer="Bob")
     own_list(world, adset(), campaigns=[campaign()], ads=[ad("101", "1_a")])
     assert ok()["listed"] is True
+
+
+HALT = "Multilogin is not reachable on this computer. Start the Multilogin app, then press Retry."
+
+
+def test_a_stopped_queue_says_why_with_retry_and_recovers(reads):
+    page = reads()
+    page.served.halt = {"reason": HALT, "until": None, "kind": "machine", "account": ""}
+    box = opened(page, OWN, "Peru")
+    expect(said(box)).to_contain_text("The campaigns were not read: " + HALT)
+    retry = said(box).get_by_role("button")
+    expect(retry).to_be_enabled()
+    account(page, OWN).click()
+    account(page, OWN).click()                                      # opening again asks again
+    expect(said(box)).to_contain_text(HALT)
+    assert page.served.posted == ["attention", "attention"]
+    page.reload()
+    box = opened(page, OWN, "Peru")
+    retry = said(box).get_by_role("button")
+    expect(said(box)).to_contain_text(HALT)
+    retry.click()                                                   # a person's read goes past the stop and is watched
+    expect(said(box)).to_have_text("Reading the campaigns of this account…")
+    page.served.halt, page.served.queue, page.served.named = None, [], True
+    expect(said(box)).to_have_count(0, timeout=9000)
+    assert page.served.posted[-1] == "retry" and not page.errors, page.errors
+
+
+@pytest.mark.parametrize("why, text", [
+    (account_spend.profile_closed_message(OWN), "The profile is closed. Press Retry to open it and read the campaigns."),
+    ("Meta refused. " + "x" * 80 + " Then do this.", "The campaigns were not read: Meta refused. " + "x" * 80 + " Then do this.")])
+def test_the_reason_keeps_what_to_do_and_no_raw_text(reads, why, text):
+    page = reads()
+    box = opened(page, OWN, "Peru")
+    page.served.rows, page.served.queue = {OWN: {"state": "failed", "error": why, "list_at": ""}}, []
+    expect(said(box)).to_have_text(text + " Retry", timeout=9000)
+    expect(said(box).get_by_role("button")).to_be_visible()
+    assert said(box).get_attribute("title") is None
+
+
+@pytest.mark.parametrize("path", [r"C:\Users\Some One\AppData\Local\ACL\x.json", "/Users/someone/Library/x.json",
+                                  r"\\host\share\x.json"])
+def test_no_path_of_the_machine_in_a_failure(path):
+    for error in (PermissionError(13, "Access is denied", path), RuntimeError(f"cannot write {path} now")):
+        text = account_spend_api._failure("A", error)[0]
+        assert "x.json" not in text and "<path>" in text, text
+    assert telemetry.hide_paths("see https://example.test/Users/a and 1/2") == "see https://example.test/Users/a and 1/2"
+
+
+def test_a_failed_and_a_saved_read_show_no_path(queue_world, monkeypatch):  # noqa: F811
+    _web, client, q, _reads, _starts = queue_world
+
+    def broken(account, trigger):
+        raise PermissionError(13, "Access is denied", r"C:\Users\someone\x.json")
+
+    monkeypatch.setattr(q, "_reader", broken)
+    assert "someone" not in q._read("A", "retry").error
+    with q._state_guard():                                          # saved by an earlier build
+        q._rows["A"] = {"list_at": "", "state": "failed", "error": r"PermissionError: 'C:\\Users\\someone\\x.json'"}
+    assert "someone" not in q.state()["rows"]["A"]["error"]
