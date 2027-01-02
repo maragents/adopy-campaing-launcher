@@ -42,7 +42,9 @@
     announce(halt ? halt.reason : view.needs_api ? 'Account reads are off: enable the API backend to refresh. Saved lists remain available.' : admissionError || (sweep && sweep.done < sweep.total
       ? 'Refreshing accounts ' + sweep.done + '/' + sweep.total : ''), !!halt || !!admissionError, halt ? retryFor : '', retryBusy);
     listeners.slice().forEach(function (fn) { fn(view); });
-    if (view.running || (view.queued || []).length && (!halt || halt.until != null)) later();
+    // ACL-3759: a person's read goes past a stopped queue, so it is watched too
+    if (view.running || (view.queued || []).length && (!halt || halt.until != null) ||
+        (view.queued || []).some(function (q) { return ['retry', 'action', 'open'].indexOf(q.trigger) !== -1; })) later();
   }
   function later() {
     if (timer) return;
@@ -63,10 +65,10 @@
   function request(account, trigger) {
     if (inFlight[account]) return inFlight[account];
     var body = new FormData(); body.append('account', account); body.append('trigger', trigger);
-    inFlight[account] = json('/account-refresh/request', body).then(function () {
+    inFlight[account] = json('/account-refresh/request', body).then(function (answer) {
       admissionError = '';
       // an answer already on its way was given before this request and says nothing about it
-      return Promise.resolve(loading).then(load).then(function (read) { return {read: read}; });
+      return Promise.resolve(loading).then(load).then(function (read) { return {read: read, queued: answer.queued, reason: answer.reason}; });
     }, function (e) {
       admissionError = String(e && e.message || 'Account refresh could not start.') + ' Reload or expand an account after fixing it.';
       announce(admissionError, true);

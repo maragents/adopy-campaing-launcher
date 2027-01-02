@@ -1281,7 +1281,9 @@ def _run_read(account: str, *, trigger: str, baseline=None, persist: bool = True
                 with user_started_action(trigger.split(":")[0] in USER_TRIGGERS):
                     done = read_via_api(account, structure_only=True, trigger=trigger)
     except Exception as exc:  # noqa: BLE001
-        done = Snapshot(account=account, state="failed", error=f"{type(exc).__name__}: {exc}")
+        from src.fb_api.telemetry import clean_error
+
+        done = Snapshot(account=account, state="failed", error=clean_error(exc))
     done.started_at = started_at
     done.finished_at = _as._now()  # noqa: SLF001
     done.finished_at_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")

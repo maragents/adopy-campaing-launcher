@@ -41,6 +41,23 @@ def scrub(text: Any) -> str:
     return _LONG_ID_RE.sub("<id>", out)
 
 
+#: ACL-3759: пути этой машины: в кавычках (так их пишет OSError) и без них, с пробелами внутри имён папок.
+_PATH_RE = re.compile(
+    r"""(?<=')(?:[A-Za-z]:|\\\\|/(?:Users|home|var|tmp|private|opt)/)[^'\r\n]*(?=')"""
+    r"""|\b[A-Za-z]:[\\/](?:[^\\/\r\n'"<>|:]*[\\/])*[^\s\\/'"<>|:,;)]*"""
+    r"""|\\\\[^\\/\s'"]+\\(?:[^\\\r\n'"<>|:]*\\)*[^\s\\'"<>|,;)]*"""
+    r"""|(?<![\w:/.])/(?:Users|home|var|tmp|private|opt)/[^\s'"<>,;)]+""")
+
+
+def hide_paths(text: Any) -> str:
+    return _PATH_RE.sub("<path>", str(text if text is not None else ""))
+
+
+def clean_error(exc: BaseException) -> str:
+    """Сбой чтения строкой для экрана и журнала: тип и текст без токенов, номеров и путей."""
+    return f"{type(exc).__name__}: {scrub(hide_paths(exc))}"
+
+
 def scrub_value(value: Any) -> Any:
     """Вычистить вложенную структуру: строки, ключи словарей, списки."""
     if isinstance(value, dict):
